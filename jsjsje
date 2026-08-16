@@ -1,0 +1,442 @@
+local MainGui = {}
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Player = game.Players.LocalPlayer
+
+-- State Tracking
+local IsFarming = false
+local GuiOpen = true
+local FarmingThread = nil
+local TimerThread = nil
+local CoinsCollected = 0
+local StartTime = os.time()
+
+-- Root ScreenGui
+MainGui["1"] = Instance.new("ScreenGui", CoreGui)
+MainGui["1"]["IgnoreGuiInset"] = true
+MainGui["1"]["DisplayOrder"] = 999999999
+MainGui["1"]["ZIndexBehavior"] = Enum.ZIndexBehavior.Sibling
+MainGui["1"]["ResetOnSpawn"] = false
+MainGui["1"].Name = "ArchFarm"
+
+-- DRAG HANDLER FUNCTION
+local function MakeDraggable(gui)
+	local dragging
+	local dragInput
+	local dragStart
+	local startPos
+
+	local function update(input)
+		local delta = input.Position - dragStart
+		TweenService:Create(gui, TweenInfo.new(0.08, Enum.EasingStyle.Linear), {
+			Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		}):Play()
+	end
+
+	gui.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = gui.Position
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	gui.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			update(input)
+		end
+	end)
+end
+
+-- ==========================================
+-- REDESIGNED ARCH FLOATING ICON (SIMPLE, TRANSPARENT & NO BOX COLORS)
+-- ==========================================
+local ArchIcon = Instance.new("TextButton", MainGui["1"])
+ArchIcon.Name = "ArchIcon"
+ArchIcon.Size = UDim2.new(0, 50, 0, 50)
+ArchIcon.Position = UDim2.new(0, 50, 0, 150)
+ArchIcon.BackgroundTransparency = 1 -- Fully transparent background (no box background)
+ArchIcon.Text = "ARCH"
+ArchIcon.TextColor3 = Color3.fromRGB(0, 255, 200)
+ArchIcon.Font = Enum.Font.GothamBold
+ArchIcon.TextSize = 14
+ArchIcon.AutoButtonColor = false
+ArchIcon.ClipsDescendants = false
+ArchIcon.ZIndex = 10
+
+-- Subtle glowing outline around the text button
+local ArchStroke = Instance.new("UIStroke", ArchIcon)
+ArchStroke.Color = Color3.fromRGB(0, 255, 200)
+ArchStroke.Thickness = 1.5
+ArchStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+ArchStroke.Transparency = 0.3
+
+local ArchCorner = Instance.new("UICorner", ArchIcon)
+ArchCorner.CornerRadius = UDim.new(1, 0) -- Clean circular ring contour
+
+-- Apply dragging logic to the Icon
+MakeDraggable(ArchIcon)
+
+-- Minimal Hover & Click Animations
+ArchIcon.MouseEnter:Connect(function()
+	TweenService:Create(ArchIcon, TweenInfo.new(0.2), {TextColor3 = Color3.fromRGB(255, 255, 255)}):Play()
+	TweenService:Create(ArchStroke, TweenInfo.new(0.2), {Transparency = 0, Color = Color3.fromRGB(0, 255, 200)}):Play()
+end)
+
+ArchIcon.MouseLeave:Connect(function()
+	TweenService:Create(ArchIcon, TweenInfo.new(0.2), {TextColor3 = Color3.fromRGB(0, 255, 200)}):Play()
+	TweenService:Create(ArchStroke, TweenInfo.new(0.2), {Transparency = 0.3, Color = Color3.fromRGB(0, 255, 200)}):Play()
+end)
+
+
+-- ==========================================
+-- MAIN GUI CONTAINER
+-- ==========================================
+MainGui["2"] = Instance.new("Frame", MainGui["1"])
+MainGui["2"].Name = "MainFrame"
+MainGui["2"].BorderSizePixel = 0
+MainGui["2"].BackgroundColor3 = Color3.fromRGB(15, 15, 22)
+MainGui["2"].Size = UDim2.new(0, 350, 0, 280)
+MainGui["2"].Position = UDim2.new(0.5, -175, 0.5, -140)
+MainGui["2"].ClipsDescendants = true
+MainGui["2"].ZIndex = 1
+
+local MainCorner = Instance.new("UICorner", MainGui["2"])
+MainCorner.CornerRadius = UDim.new(0, 12)
+
+local MainStroke = Instance.new("UIStroke", MainGui["2"])
+MainStroke.Color = Color3.fromRGB(30, 30, 40)
+MainStroke.Thickness = 2
+
+-- Title Bar
+local TitleBar = Instance.new("Frame", MainGui["2"])
+TitleBar.Name = "TitleBar"
+TitleBar.Size = UDim2.new(1, 0, 0, 30)
+TitleBar.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+TitleBar.BorderSizePixel = 0
+
+local TitleCorner = Instance.new("UICorner", TitleBar)
+TitleCorner.CornerRadius = UDim.new(0, 12)
+
+local TitleHide = Instance.new("Frame", TitleBar)
+TitleHide.Size = UDim2.new(1, 0, 0, 10)
+TitleHide.Position = UDim2.new(0, 0, 1, -10)
+TitleHide.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+TitleHide.BorderSizePixel = 0
+TitleHide.ZIndex = 1
+
+local TitleText = Instance.new("TextLabel", TitleBar)
+TitleText.Text = "ARCH AUTOMATION"
+TitleText.Font = Enum.Font.GothamBold
+TitleText.TextSize = 14
+TitleText.TextColor3 = Color3.fromRGB(200, 200, 200)
+TitleText.TextXAlignment = Enum.TextXAlignment.Left
+TitleText.Position = UDim2.new(0, 15, 0, 0)
+TitleText.Size = UDim2.new(1, -15, 1, 0)
+TitleText.BackgroundTransparency = 1
+TitleText.ZIndex = 2
+
+-- Make the Main GUI Draggable by the Title Bar
+MakeDraggable(MainGui["2"])
+
+-- Content Holding Frame
+local Content = Instance.new("Frame", MainGui["2"])
+Content.Name = "Content"
+Content.Size = UDim2.new(1, -20, 1, -40)
+Content.Position = UDim2.new(0, 10, 0, 35)
+Content.BackgroundTransparency = 1
+Content.ZIndex = 1
+
+local UIList = Instance.new("UIListLayout", Content)
+UIList.Padding = UDim.new(0, 10)
+UIList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+-- Helper to create stat display lines
+local function CreateStatLine(name, defaultText)
+	local Frame = Instance.new("Frame", Content)
+	Frame.Name = name.."_Line"
+	Frame.Size = UDim2.new(1, 0, 0, 45)
+	Frame.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
+	
+	local Corner = Instance.new("UICorner", Frame)
+	Corner.CornerRadius = UDim.new(0, 8)
+	
+	local Label = Instance.new("TextLabel", Frame)
+	Label.Text = name:gsub("(%l)(%A)", "%1 %2")
+	Label.Font = Enum.Font.Gotham
+	Label.TextSize = 13
+	Label.TextColor3 = Color3.fromRGB(150, 150, 150)
+	Label.TextXAlignment = Enum.TextXAlignment.Left
+	Label.Position = UDim2.new(0, 10, 0, 0)
+	Label.Size = UDim2.new(0.5, -10, 1, 0)
+	Label.BackgroundTransparency = 1
+	
+	local Value = Instance.new("TextLabel", Frame)
+	Value.Name = "Value"
+	Value.Text = defaultText
+	Value.Font = Enum.Font.GothamBold
+	Value.TextSize = 18
+	Value.TextColor3 = Color3.fromRGB(255, 255, 255)
+	Value.TextXAlignment = Enum.TextXAlignment.Right
+	Value.Position = UDim2.new(0.5, 0, 0, 0)
+	Value.Size = UDim2.new(0.5, -10, 1, 0)
+	Value.BackgroundTransparency = 1
+	
+	return Value
+end
+
+MainGui["3"] = CreateStatLine("CoinsCollected", "0")
+MainGui["4"] = CreateStatLine("CoinsPerHour", "0/hr")
+MainGui["5"] = CreateStatLine("Timer", "00:00:00")
+
+-- FARM TOGGLE BUTTON
+local FarmToggleButton = Instance.new("TextButton", Content)
+FarmToggleButton.Name = "FarmToggle"
+FarmToggleButton.Size = UDim2.new(1, 0, 0, 50)
+FarmToggleButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+FarmToggleButton.Text = "START FARMING"
+FarmToggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+FarmToggleButton.Font = Enum.Font.GothamBold
+FarmToggleButton.TextSize = 16
+FarmToggleButton.AutoButtonColor = false
+
+local ToggleCorner = Instance.new("UICorner", FarmToggleButton)
+ToggleCorner.CornerRadius = UDim.new(0, 8)
+
+local ButtonStroke = Instance.new("UIStroke", FarmToggleButton)
+ButtonStroke.Color = Color3.fromRGB(255, 255, 255)
+ButtonStroke.Transparency = 0.8
+ButtonStroke.Thickness = 1
+
+FarmToggleButton.MouseEnter:Connect(function()
+	TweenService:Create(FarmToggleButton, TweenInfo.new(0.2), {BackgroundTransparency = 0.1}):Play()
+	TweenService:Create(ButtonStroke, TweenInfo.new(0.2), {Transparency = 0.5}):Play()
+end)
+FarmToggleButton.MouseLeave:Connect(function()
+	TweenService:Create(FarmToggleButton, TweenInfo.new(0.2), {BackgroundTransparency = 0}):Play()
+	TweenService:Create(ButtonStroke, TweenInfo.new(0.2), {Transparency = 0.8}):Play()
+end)
+
+-- ==========================================
+-- UI INTERACTION LOGIC
+-- ==========================================
+
+local FullSize = UDim2.new(0, 350, 0, 280)
+local ClosedSize = UDim2.new(0, 350, 0, 0)
+
+ArchIcon.MouseButton1Click:Connect(function()
+	GuiOpen = not GuiOpen
+	if GuiOpen then
+		MainGui["2"].Visible = true
+		
+		TweenService:Create(MainGui["2"], TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Size = FullSize
+		}):Play()
+	else
+		local Tween = TweenService:Create(MainGui["2"], TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+			Size = ClosedSize
+		})
+		Tween:Play()
+		Tween.Completed:Connect(function()
+			if not GuiOpen then
+				MainGui["2"].Visible = false
+			end
+		end)
+	end
+end)
+
+-- ==========================================
+-- CORE HELPER FUNCTIONS
+-- ==========================================
+local function GetParts()
+	local Char = Player.Character
+	if Char then
+		local Root = Char:FindFirstChild("HumanoidRootPart")
+		local Hum = Char:FindFirstChild("Humanoid")
+		if Root and Hum then return Root, Hum end
+	end
+	return nil, nil
+end
+
+local function GetMap()
+	while true do
+		for _, Obj in ipairs(workspace:GetChildren()) do
+			if Obj:GetAttribute("MapID") and Obj:FindFirstChild("CoinContainer") then
+				return Obj
+			end
+		end
+		task.wait()
+	end
+end
+
+local function GetNearest(Root)
+	if not Root then return nil end
+	local Map = GetMap()
+	local Closest, Dist = nil, math.huge
+	for _, Coin in ipairs(Map.CoinContainer:GetChildren()) do
+		local Visual = Coin:FindFirstChild("CoinVisual")
+		if Visual and not Visual:GetAttribute("Collected") then
+			local D = (Root.Position - Coin.Position).Magnitude
+			if D < Dist then
+				Closest = Coin
+				Dist = D
+			end
+		end
+	end
+	return Closest
+end
+
+local function MoveTo(Root, Hum, Target)
+	if not Root or not Hum then return end
+	
+	Hum:ChangeState(Enum.HumanoidStateType.Physics)
+	
+	local D = (Root.Position - Target.Position).Magnitude
+	local TargetCFrame = Target.CFrame * CFrame.Angles(math.rad(-90), 0, 0)
+	
+	local Tween = TweenService:Create(Root, TweenInfo.new(D / 25, Enum.EasingStyle.Linear), {CFrame = TargetCFrame})
+	Tween:Play()
+	Tween.Completed:Wait()
+end
+
+local function ResetPose()
+	local Root, Hum = GetParts()
+	if Root and Hum then
+		Hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		Root.CFrame = Root.CFrame * CFrame.Angles(math.rad(90), 0, 0)
+	end
+end
+
+-- ==========================================
+-- FARMING LOGIC
+-- ==========================================
+local function StartFarming()
+	if FarmingThread then return end
+
+	CoinsCollected = 0
+	StartTime = os.time()
+	MainGui["3"].Text = "0"
+	MainGui["4"].Text = "0/hr"
+	MainGui["5"].Text = "00:00:00"
+
+	MainGui["3"].TextColor3 = Color3.fromRGB(0, 255, 200)
+	MainGui["4"].TextColor3 = Color3.fromRGB(0, 255, 200)
+	MainGui["5"].TextColor3 = Color3.fromRGB(0, 255, 200)
+
+	TimerThread = task.spawn(function()
+		while IsFarming do
+			local Elapsed = os.time() - StartTime
+			local Hours = string.format("%02d", math.floor(Elapsed / 3600))
+			local Minutes = string.format("%02d", math.floor((Elapsed % 3600) / 60))
+			local Seconds = string.format("%02d", Elapsed % 60)
+			if MainGui["5"] and MainGui["5"].Parent then
+				MainGui["5"].Text = Hours .. ":" .. Minutes .. ":" .. Seconds
+			end
+			task.wait(1)
+		end
+	end)
+
+	FarmingThread = task.spawn(function()
+		while IsFarming do
+			local Success, Err = pcall(function()
+				while IsFarming do
+					local Root, Hum = GetParts()
+					if not Root or not Hum or not Player:GetAttribute("Alive") then
+						task.wait(0.5)
+						continue
+					end
+
+					local Target = GetNearest(Root)
+					if Target then
+						MoveTo(Root, Hum, Target)
+
+						local Visual = Target:FindFirstChild("CoinVisual")
+						local CollectedByUs = false
+
+						if Visual and not Visual:GetAttribute("Collected") then
+							while Visual and not Visual:GetAttribute("Collected") and Visual.Parent and IsFarming do
+								if not Player:GetAttribute("Alive") or not GetParts() then break end
+								local Next = GetNearest(Root)
+								if Next and Next ~= Target then break end
+								task.wait()
+							end
+
+							if not Visual or not Visual.Parent or Visual:GetAttribute("Collected") then
+								CollectedByUs = true
+							end
+						end
+
+						if CollectedByUs then
+							CoinsCollected = CoinsCollected + 1
+							if MainGui["3"] and MainGui["3"].Parent then
+								MainGui["3"].Text = tostring(CoinsCollected)
+							end
+						end
+
+						local Elapsed = os.time() - StartTime
+						if Elapsed > 0 then
+							local Cph = math.floor((CoinsCollected / Elapsed) * 3600)
+							if MainGui["4"] and MainGui["4"].Parent then
+								MainGui["4"].Text = tostring(Cph) .. "/hr"
+							end
+						else
+							if MainGui["4"] and MainGui["4"].Parent then
+								MainGui["4"].Text = "0/hr"
+							end
+						end
+					else
+						task.wait(0.5)
+					end
+				end
+			end)
+
+			if not IsFarming then break end
+			if Err then
+				warn("Farming error: " .. tostring(Err))
+				task.wait(1)
+			end
+		end
+		ResetPose()
+	end)
+end
+
+local function StopFarming()
+	IsFarming = false
+	if FarmingThread then FarmingThread = nil end
+	if TimerThread then TimerThread = nil end
+	
+	MainGui["3"].TextColor3 = Color3.fromRGB(255, 255, 255)
+	MainGui["4"].TextColor3 = Color3.fromRGB(255, 255, 255)
+	MainGui["5"].TextColor3 = Color3.fromRGB(255, 255, 255)
+	
+	ResetPose()
+end
+
+FarmToggleButton.MouseButton1Click:Connect(function()
+	IsFarming = not IsFarming
+	if IsFarming then
+		FarmToggleButton.Text = "STOP FARMING"
+		TweenService:Create(FarmToggleButton, TweenInfo.new(0.3), {BackgroundColor3 = Color3.fromRGB(50, 180, 100)}):Play()
+		StartFarming()
+	else
+		FarmToggleButton.Text = "START FARMING"
+		TweenService:Create(FarmToggleButton, TweenInfo.new(0.3), {BackgroundColor3 = Color3.fromRGB(200, 50, 50)}):Play()
+		StopFarming()
+	end
+end)
+
+return MainGui["1"], require
+    
